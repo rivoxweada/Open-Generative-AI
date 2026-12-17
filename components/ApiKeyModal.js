@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { getCommonCopy } from '@/lib/locales';
 import { validateApiKey } from './apiKeyValidation.mjs';
 
-export default function ApiKeyModal({ onSave, onClose, overlay = false, title, subtitle, locale = 'en' }) {
+export default function ApiKeyModal({ onSave, onClose, onCloudflareOnly, overlay = false, title, subtitle, locale = 'en' }) {
   const [key, setKey] = useState('');
   const [error, setError] = useState('');
   const copy = getCommonCopy(locale).apiKeyModal;
@@ -82,6 +82,15 @@ export default function ApiKeyModal({ onSave, onClose, overlay = false, title, s
             </a>
           </p>
         </form>
+      {onCloudflareOnly && (
+        <button
+          type="button"
+          onClick={onCloudflareOnly}
+          className="mt-3 w-full rounded-lg border border-cyan-400/40 px-4 py-3 text-sm font-semibold text-cyan-300 transition-colors hover:bg-cyan-400/10"
+        >
+          Continue with Cloudflare image generation (limited)
+        </button>
+      )}
       </div>
     </div>
   );

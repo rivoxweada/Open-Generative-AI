@@ -1,3 +1,4 @@
+import { shouldFallback, isCloudflareFallbackCompatible } from '../../../lib/ai-router/fallbackPolicy.mjs';
 import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById, getMotionControlModelById } from './models.js';
 import {
     buildVideoToolPayload,
@@ -63,15 +64,26 @@ function normalizePredictionResult(submitData, result, outputUrl) {
 
 async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 60) {
     const url = `${BASE_URL}/api/v1/${endpoint}`;
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': key },
-        body: JSON.stringify(payload)
-    });
+    let response;
+    try {
+        response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-api-key': key },
+            body: JSON.stringify(payload)
+        });
+    } catch (cause) {
+        const error = new Error(`MuAPI submission failed: ${cause?.message || 'Network error'}`);
+        error.networkError = true;
+        error.stage = 'submission';
+        throw error;
+    }
     if (!response.ok) {
         const errText = await response.text();
         notifyAuthRequired(response.status, errText);
-        throw new Error(`API Request Failed: ${response.status} ${response.statusText} - ${errText.slice(0, 100)}`);
+        const error = new Error(`API Request Failed: ${response.status} ${response.statusText} - ${errText.slice(0, 100)}`);
+        error.status = response.status;
+        error.stage = 'submission';
+        throw error;
     }
     const submitData = await response.json();
     const requestId = submitData.request_id || submitData.id;
@@ -82,25 +94,32 @@ async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 
     return normalizePredictionResult(submitData, result, outputUrl);
 }
 
+async function generateCloudflareImage(params) {
+    const response = await fetch("/api/ai/cloudflare-image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            prompt: params.prompt,
+            ...(Number.isFinite(params.seed) && params.seed !== -1
+                ? { seed: params.seed }
+                : {}),
+        }),
+        cache: "no-store",
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+        const error = new Error(data.error || `Cloudflare image request failed (HTTP ${response.status}).`);
+        error.status = response.status;
+        throw error;
+    }
+    if (!data.url) throw new Error("Cloudflare returned no image.");
+    return data;
+}
+
+
 export async function generateImage(apiKey, params) {
     if (params.model === "cloudflare-flux-schnell") {
-        const response = await fetch("/api/ai/cloudflare-image", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                prompt: params.prompt,
-                ...(Number.isFinite(params.seed) && params.seed !== -1
-                    ? { seed: params.seed }
-                    : {}),
-            }),
-            cache: "no-store",
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-            throw new Error(data.error || `Cloudflare image request failed (HTTP ${response.status}).`);
-        }
-        if (!data.url) throw new Error("Cloudflare returned no image.");
-        return data;
+        return generateCloudflareImage(params);
     }
     const modelInfo = getModelById(params.model);
     const endpoint = modelInfo?.endpoint || params.model;
@@ -121,7 +140,24 @@ export async function generateImage(apiKey, params) {
         payload.image_url = null;
     }
     if (params.seed && params.seed !== -1) payload.seed = params.seed;
-    return submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 60);
+    try {
+        return await submitAndPoll(endpoint, payload, apiKey, params.onRequestId, 60);
+    } catch (error) {
+        if (
+            error?.stage === "submission" &&
+            shouldFallback(error) &&
+            isCloudflareFallbackCompatible(payload, params)
+        ) {
+            const fallbackResult = await generateCloudflareImage(params);
+            return {
+                ...fallbackResult,
+                model: "cloudflare-flux-schnell",
+                fallback_from: params.model,
+                fallback_reason: error.status ? `MuAPI HTTP ${error.status}` : "MuAPI network failure",
+            };
+        }
+        throw error;
+    }
 }
 
 export async function generateI2I(apiKey, params) {

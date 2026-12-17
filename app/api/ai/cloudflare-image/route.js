@@ -49,7 +49,25 @@ export async function POST(request) {
     );
 
     if (!upstream.ok) {
-      return errorResponse("Cloudflare image generation failed. Check the server configuration and try again.", 502);
+      const upstreamText = await upstream.text();
+      let upstreamData = {};
+      try {
+        upstreamData = JSON.parse(upstreamText);
+      } catch {}
+
+      const details = Array.isArray(upstreamData.errors)
+        ? upstreamData.errors.map((item) => item.message).filter(Boolean).join("; ")
+        : "";
+
+      console.error("[Cloudflare Image] Upstream rejection:", {
+        status: upstream.status,
+        details: details || upstreamText.slice(0, 300),
+      });
+
+      return errorResponse(
+        "Cloudflare image generation failed. Check the server logs and try again.",
+        502
+      );
     }
 
     const contentType = upstream.headers.get("content-type") || "";
@@ -78,6 +96,7 @@ export async function POST(request) {
 
     return NextResponse.json({ url: imageData, model: MODEL });
   } catch (error) {
+    console.error("[Cloudflare Image] Route error:", error?.message || error);
     if (error?.name === "TimeoutError" || error?.name === "AbortError") {
       return errorResponse("Cloudflare image generation timed out. Please try again.", 504);
     }

@@ -657,25 +657,28 @@ const PROVIDER_LOGOS = {
 
 const invertLogos = ['openai', 'blackforest', 'runway', 'ideogram', 'lightricks', 'grok'];
 
-function ModelDropdown({ selectedModel, onSelect, onClose, copy }) {
+function ModelDropdown({ selectedModel, onSelect, onClose, copy, cloudflareOnly = false }) {
   const t = copy.modelDropdown;
   const [search, setSearch] = useState("");
   const selectedEntry = imageModelPickerEntryByVariantId.get(selectedModel);
+  const availableEntries = cloudflareOnly
+    ? imageModelPickerEntries.filter((entry) => entry.family.provider === "cloudflare")
+    : imageModelPickerEntries;
   const modelCategories = [
     {
       id: "all",
       label: t.categoryAll,
-      entries: imageModelPickerEntries,
+      entries: availableEntries,
     },
     {
       id: "t2i",
       label: t.categoryT2I,
-      entries: imageModelPickerEntries.filter((entry) => entry.variantsByMode.t2i),
+      entries: availableEntries.filter((entry) => entry.variantsByMode.t2i),
     },
     {
       id: "i2i",
       label: t.categoryI2I,
-      entries: imageModelPickerEntries.filter((entry) => entry.variantsByMode.i2i),
+      entries: availableEntries.filter((entry) => entry.variantsByMode.i2i),
     },
   ];
   const [selectedCategory, setSelectedCategory] = useState("all");
@@ -969,6 +972,7 @@ function SimpleDropdown({ title, options, selected, onSelect, onClose }) {
 
 export default function ImageStudio({
   apiKey,
+  cloudflareOnly = false,
   onGenerationStart,
   onGenerationEnd,
   onGenerationComplete,
@@ -987,20 +991,23 @@ export default function ImageStudio({
   }, [PERSIST_KEY]);
 
   // ── Model state ─────────────────────────────────────────────────────────
-  const initialFamily = imageModelCatalog.familyByVariantId.get(t2iModels[0].id);
+  const initialModel = cloudflareOnly
+    ? (t2iModels.find((model) => model.id === "cloudflare-flux-schnell") || t2iModels[0])
+    : t2iModels[0];
+  const initialFamily = imageModelCatalog.familyByVariantId.get(initialModel.id);
   const [imageMode, setImageMode] = useState(false); // false=t2i, true=i2i
-  const [selectedModelId, setSelectedModelId] = useState(t2iModels[0].id);
+  const [selectedModelId, setSelectedModelId] = useState(initialModel.id);
   const [selectedFamilyId, setSelectedFamilyId] = useState(initialFamily.id);
   const [selectedAr, setSelectedAr] = useState(
-    t2iModels[0].inputs?.aspect_ratio?.default || "1:1",
+    initialModel.inputs?.aspect_ratio?.default || "1:1",
   );
   const [selectedQuality, setSelectedQuality] = useState(() => {
-    const resolutions = getResolutionsForModel(t2iModels[0].id);
+    const resolutions = getResolutionsForModel(initialModel.id);
     return resolutions[0] || null;
   });
   const [selectedEffect, setSelectedEffect] = useState("");
   const [modelParameterValues, setModelParameterValues] = useState(() =>
-    createModelParameterValues(t2iModels[0]),
+    createModelParameterValues(initialModel),
   );
 
   // ── Prompt / upload state ───────────────────────────────────────────────
@@ -1059,6 +1066,20 @@ export default function ImageStudio({
 
   // ── Persistence: Load ────────────────────────────────────────────────────
   useEffect(() => {
+    if (cloudflareOnly) {
+      setImageMode(false);
+      setSelectedModelId(initialModel.id);
+      setSelectedFamilyId(initialFamily.id);
+      setSelectedAr(initialModel.inputs?.aspect_ratio?.default || "1:1");
+      const resolutions = getResolutionsForModel(initialModel.id);
+      setSelectedQuality(resolutions[0] || null);
+      setModelParameterValues(createModelParameterValues(initialModel));
+      setUploadedImageUrls([]);
+      setSwapImageUrl(null);
+      setUploadHistory([]);
+      setSelectedEffect("");
+      return;
+    }
     try {
       const stored = localStorage.getItem(PERSIST_KEY);
       if (stored) {
@@ -1227,6 +1248,7 @@ export default function ImageStudio({
     : 1;
 
   const applySelectedVariant = useCallback((variant, mode, family) => {
+    if (cloudflareOnly && (mode !== "t2i" || variant.model.id !== "cloudflare-flux-schnell")) return;
     const model = variant.model;
     const nextImageMode = mode === "i2i";
     const ars = nextImageMode
@@ -1260,7 +1282,7 @@ export default function ImageStudio({
     } else {
       setSelectedEffect("");
     }
-  }, []);
+  }, [cloudflareOnly]);
 
   const applyUserSelectedVariant = useCallback((variant, mode, family) => {
     if (mode === "t2i") {
@@ -1277,6 +1299,7 @@ export default function ImageStudio({
   // ── Upload picker callbacks ──────────────────────────────────────────────
   const handleUploadSelect = useCallback(
     ({ url, urls, append = false }) => {
+      if (cloudflareOnly) return;
       const newUrls = urls || [url];
       const selection = selectionRef.current;
       const family = imageModelCatalog.familyById.get(selection.selectedFamilyId);
@@ -1303,7 +1326,7 @@ export default function ImageStudio({
         applySelectedVariant(target, target.mode, family);
       }
     },
-    [applySelectedVariant],
+    [applySelectedVariant, cloudflareOnly],
   );
 
   const handleUploadClear = useCallback(() => {
@@ -1351,7 +1374,7 @@ export default function ImageStudio({
     setPrompt("");
     setUploadedImageUrls([]);
     setImageMode(false);
-    const firstT2I = t2iModels[0];
+    const firstT2I = cloudflareOnly ? initialModel : t2iModels[0];
     const ars = getAspectRatiosForModel(firstT2I.id);
     const resolutions = getResolutionsForModel(firstT2I.id);
     const family = imageModelCatalog.familyByVariantId.get(firstT2I.id);
@@ -1366,6 +1389,10 @@ export default function ImageStudio({
   // ── Generation ───────────────────────────────────────────────────────────
   const handleGenerate = async () => {
     if (generating) return;
+    if (cloudflareOnly && (imageMode || selectedModelId !== "cloudflare-flux-schnell")) {
+      toast.error("Cloudflare-only mode supports FLUX.1 Schnell text-to-image only.");
+      return;
+    }
 
     if (imageMode) {
       if (uploadedImageUrls.length === 0) {
@@ -1442,14 +1469,14 @@ export default function ImageStudio({
             id: res.id || Math.random().toString(36).substring(7),
             url: res.url,
             prompt: prompt.trim(),
-            model: selectedModelId,
+            model: res.model || selectedModelId,
             aspect_ratio: selectedAr,
             timestamp: new Date().toISOString(),
           };
           addToHistory(entry);
           onGenerationComplete?.({
             url: res.url,
-            model: selectedModelId,
+            model: res.model || selectedModelId,
             prompt: prompt.trim(),
             type: "image",
           });
@@ -1629,6 +1656,7 @@ export default function ImageStudio({
           {/* Top row: upload picker + textarea */}
           <div className="flex flex-col gap-3">
             {/* Inline list of uploaded files */}
+            {!cloudflareOnly && (
             <div className="flex items-center gap-2.5 flex-wrap">
               {uploadedImageUrls && uploadedImageUrls.length > 0 && uploadedImageUrls.map((url, idx) => (
                 <div key={url} className={PROMPT_MEDIA_PREVIEW_CLASS}>
@@ -1674,6 +1702,7 @@ export default function ImageStudio({
                 />
               )}
             </div>
+            )}
 
             {/* Input prompt text area */}
             <PromptTextarea
@@ -1731,6 +1760,7 @@ export default function ImageStudio({
                       onSelect={handleModelSelect}
                       onClose={() => setDropdownOpen(null)}
                       copy={copy}
+                      cloudflareOnly={cloudflareOnly}
                     />
                   </PromptPopover>
                 )}
@@ -1883,8 +1913,10 @@ export default function ImageStudio({
                 </button>
               </div>
 
-              {/* Draw button */}
-              <button
+              {!cloudflareOnly && (
+                <>
+                  {/* Draw button */}
+                  <button
                 type="button"
                 className={promptControlClassName()}
                 onClick={() => setIsDrawModalOpen(true)}
@@ -1896,7 +1928,9 @@ export default function ImageStudio({
                 <span className={PROMPT_CONTROL_LABEL_CLASS}>
                   {copy.promptBar.drawButton}
                 </span>
-              </button>
+                  </button>
+                </>
+              )}
             </PromptControls>
 
             {/* Generate button */}
@@ -1947,13 +1981,15 @@ export default function ImageStudio({
       )}
 
       {/* ── DRAW CANVAS MODAL ── */}
-      <DrawModal
-        isOpen={isDrawModalOpen}
-        onClose={() => setIsDrawModalOpen(false)}
-        apiKey={apiKey}
-        batchSize={1}
-        onAddHistoryItem={addToHistory}
-      />
+      {!cloudflareOnly && (
+        <DrawModal
+          isOpen={isDrawModalOpen}
+          onClose={() => setIsDrawModalOpen(false)}
+          apiKey={apiKey}
+          batchSize={1}
+          onAddHistoryItem={addToHistory}
+        />
+      )}
       <Toaster position="top-right" containerStyle={{ zIndex: 99999 }} toastOptions={{ duration: 5000, style: { background: '#18181b', color: '#ffffff', border: '1px solid rgba(255,255,255,0.15)', fontSize: '13px', borderRadius: '12px', boxShadow: '0 10px 30px rgba(0,0,0,0.6)', maxWidth: '440px', wordBreak: 'break-word', whiteSpace: 'pre-wrap', padding: '12px 16px' } }} />
     </div>
   );
