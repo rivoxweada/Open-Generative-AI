@@ -12153,6 +12153,52 @@ export const t2vModels = [
     "provider": "bytedance",
     "provider_name": "SEEGEN"
   },
+  {
+    "id": "fal-vidu-q3-t2v",
+    "name": "Vidu Q3 (FAL)",
+    "family": "vidu-q3",
+    "endpoint": "fal-ai/vidu/q3/text-to-video",
+    "executionProvider": "fal",
+    "hasPrompt": true,
+    "promptRequired": true,
+    "inputs": {
+      "prompt": {
+        "type": "string",
+        "title": "Prompt",
+        "name": "prompt",
+        "description": "Describe the video to generate."
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "title": "Aspect Ratio",
+        "name": "aspect_ratio",
+        "enum": ["16:9", "9:16", "4:3", "3:4", "1:1"],
+        "default": "16:9"
+      },
+      "duration": {
+        "type": "int",
+        "title": "Duration",
+        "name": "duration",
+        "default": 5
+      },
+      "resolution": {
+        "type": "string",
+        "title": "Resolution",
+        "name": "resolution",
+        "enum": ["360p", "540p", "720p", "1080p"],
+        "default": "720p"
+      },
+      "generate_audio": {
+        "type": "boolean",
+        "title": "Generate Audio",
+        "name": "generate_audio",
+        "default": true
+      }
+    },
+    "required": ["prompt"],
+    "provider": "fal",
+    "provider_name": "FAL"
+  }
 ];
 
 export const getVideoModelById = (id) => t2vModels.find(m => m.id === id);

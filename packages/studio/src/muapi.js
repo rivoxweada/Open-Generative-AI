@@ -1,4 +1,5 @@
 import { shouldFallback, isCloudflareFallbackCompatible } from '../../../lib/ai-router/fallbackPolicy.mjs';
+import { resolveExecutionTransport } from '../../../lib/ai-router/providerRegistry.mjs';
 import { getModelById, getVideoModelById, getI2IModelById, getI2VModelById, getV2VModelById, getRecastModelById, getLipSyncModelById, getAudioModelById, getMotionControlModelById } from './models.js';
 import {
     buildVideoToolPayload,
@@ -20,6 +21,21 @@ const BASE_URL = (typeof window !== 'undefined' && window.location?.protocol?.st
 const PROXY_WF_BASE = '/api/workflow';
 const FILE_UPLOAD_TIMEOUT_MS = 300_000;
 const FILE_UPLOAD_PENDING_PROGRESS = 99;
+
+function assertMuapiTransport(modelInfo, capability) {
+    const execution = resolveExecutionTransport(
+        modelInfo || { provider: 'muapi' },
+        capability,
+    );
+
+    if (execution.transport !== 'muapi') {
+        throw new Error(
+            `The ${capability} capability does not support the "${execution.transport}" transport yet.`,
+        );
+    }
+
+    return execution;
+}
 
 function notifyAuthRequired(status, detail) {
     if (typeof window === 'undefined') return;
@@ -118,10 +134,17 @@ async function generateCloudflareImage(params) {
 
 
 export async function generateImage(apiKey, params) {
-    if (params.model === "cloudflare-flux-schnell") {
+    const modelInfo = getModelById(params.model);
+    const executionProvider = resolveExecutionTransport(
+        modelInfo || {
+            provider: params.model === "cloudflare-flux-schnell" ? "cloudflare" : "muapi",
+        },
+        'image',
+    );
+
+    if (executionProvider.transport === "cloudflare") {
         return generateCloudflareImage(params);
     }
-    const modelInfo = getModelById(params.model);
     const endpoint = modelInfo?.endpoint || params.model;
     const payload = {
         ...buildSupplementalInputPayload(modelInfo, params),
@@ -162,6 +185,7 @@ export async function generateImage(apiKey, params) {
 
 export async function generateI2I(apiKey, params) {
     const modelInfo = getI2IModelById(params.model);
+    assertMuapiTransport(modelInfo, 'image_to_image');
     const endpoint = modelInfo?.endpoint || params.model;
     const imageField = modelInfo?.imageField || 'image_url';
     const imagesList = normalizePrimaryImageUrls(params.images_list, params.image_url);
@@ -191,6 +215,7 @@ export async function generateI2I(apiKey, params) {
 }
 
 export async function decomposeLayers(apiKey, params) {
+    assertMuapiTransport({ provider: 'muapi' }, 'image');
     const endpoint = 'bytedance-seedream-5.0-pro-layer';
     const payload = {
         image_url: params.image_url,
@@ -204,8 +229,71 @@ export async function decomposeLayers(apiKey, params) {
     return { ...result, images };
 }
 
+async function generateFalVideo(params) {
+    const post = async (body) => {
+        const response = await fetch("/api/ai/fal-video", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+            cache: "no-store",
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            const error = new Error(data.error || `FAL video request failed (HTTP ${response.status}).`);
+            error.status = response.status;
+            throw error;
+        }
+        return data;
+    };
+
+    const submitted = await post({
+        action: "submit",
+        prompt: params.prompt,
+        aspect_ratio: params.aspect_ratio,
+        duration: params.duration,
+        resolution: params.resolution,
+        generate_audio: params.generate_audio,
+    });
+
+    if (!submitted.request_id || !submitted.status_url || !submitted.response_url) {
+        throw new Error("FAL returned an incomplete queue response.");
+    }
+
+    if (params.onRequestId) params.onRequestId(submitted.request_id);
+
+    const startedAt = Date.now();
+    const timeoutMs = 15 * 60 * 1000;
+
+    while (Date.now() - startedAt < timeoutMs) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        const result = await post({
+            action: "status",
+            request_id: submitted.request_id,
+            status_url: submitted.status_url,
+            response_url: submitted.response_url,
+        });
+
+        if (result.status === "COMPLETED" && result.url) {
+            return {
+                url: result.url,
+                request_id: submitted.request_id,
+                model: "fal-vidu-q3-t2v",
+            };
+        }
+    }
+
+    throw new Error("FAL video generation is taking longer than expected. Check the provider queue and try again later.");
+}
+
 export async function generateVideo(apiKey, params) {
     const modelInfo = getVideoModelById(params.model);
+    const execution = resolveExecutionTransport(modelInfo || { provider: 'muapi' }, 'video');
+
+    if (execution.transport === "fal") {
+        return generateFalVideo(params);
+    }
+
+    assertMuapiTransport(modelInfo, 'video');
     const endpoint = modelInfo?.endpoint || params.model;
     const mediaCapabilities = getModelMediaCapabilities(modelInfo);
     assertRequiredPrompt(modelInfo, params);
@@ -232,6 +320,7 @@ export async function generateVideo(apiKey, params) {
 
 export async function generateI2V(apiKey, params) {
     const modelInfo = getI2VModelById(params.model);
+    assertMuapiTransport(modelInfo, 'image_to_video');
     const endpoint = modelInfo?.endpoint || params.model;
     assertRequiredPrompt(modelInfo, params);
     let payload = {
@@ -253,6 +342,7 @@ export async function generateI2V(apiKey, params) {
 }
 
 export async function generateMarketingStudioAd(apiKey, params) {
+    assertMuapiTransport({ provider: 'muapi' }, 'video');
     const endpoint = params.resolution === '1080p' ? 'sd-2-vip-omni-reference-1080p' : 'seedance-2-vip-omni-reference';
     const payload = {
         prompt: params.prompt,
@@ -266,6 +356,7 @@ export async function generateMarketingStudioAd(apiKey, params) {
 
 export async function processV2V(apiKey, params) {
     const modelInfo = getV2VModelById(params.model);
+    assertMuapiTransport(modelInfo, 'video_to_video');
     const endpoint = modelInfo?.endpoint || params.model;
     const toolPayload = buildVideoToolPayload(modelInfo, params);
     let payload = {
@@ -329,6 +420,7 @@ export async function estimateV2VCost(params, signal) {
 
 export async function processRecast(apiKey, params) {
     const modelInfo = getRecastModelById(params.model);
+    assertMuapiTransport(modelInfo, 'recast');
     const endpoint = modelInfo?.endpoint || params.model;
     const videoField = modelInfo?.videoField || 'video_url';
     const payload = { [videoField]: params.video_url };
@@ -348,6 +440,7 @@ export async function processRecast(apiKey, params) {
 }
 
 export async function processMotionControl(apiKey, params) {
+    assertMuapiTransport({ provider: 'muapi' }, 'motion_control');
     const model = params.model || 'seedance-2.5-motion-control';
     const mode = params.mode || 'motion_transfer';
     const internalPrompt = mode === 'objects_swap'
@@ -396,6 +489,7 @@ export async function processMotionControl(apiKey, params) {
 
 export async function processLipSync(apiKey, params) {
     const modelInfo = getLipSyncModelById(params.model);
+    assertMuapiTransport(modelInfo, 'lipsync');
     const endpoint = modelInfo?.endpoint || params.model;
     const payload = {};
     if (params.audio_url) payload.audio_url = params.audio_url;
@@ -410,6 +504,7 @@ export async function processLipSync(apiKey, params) {
 export async function generateAudio(apiKey, params) {
     const modelId = params._modelId || params.model;
     const modelInfo = getAudioModelById(modelId);
+    assertMuapiTransport(modelInfo, 'audio');
     const endpoint = modelInfo?.endpoint || modelId;
     const payload = {};
     const skipKeys = ['_modelId', 'onRequestId'];
