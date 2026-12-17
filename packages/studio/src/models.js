@@ -12137,7 +12137,22 @@ export const t2vModels = [
     },
     "provider": "bytedance",
     "provider_name": "SEEGEN"
-  }
+  },
+  {
+    id: "cloudflare-flux-schnell",
+    name: "FLUX.1 Schnell (Cloudflare)",
+    endpoint: "cloudflare-flux-schnell",
+    inputs: {
+      prompt: {
+        type: "string",
+        title: "Prompt",
+        name: "prompt",
+        description: "Describe the image to generate.",
+      },
+    },
+    provider: "cloudflare",
+    provider_name: "Cloudflare",
+  },
 ];
 
 export const getVideoModelById = (id) => t2vModels.find(m => m.id === id);

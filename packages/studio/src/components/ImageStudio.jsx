@@ -1751,6 +1751,8 @@ export default function ImageStudio({
                 }}
               />
 
+              {selectedModelId !== "cloudflare-flux-schnell" && (
+              <>
               {/* Aspect ratio button */}
               <div className="relative">
                 <button
@@ -1783,6 +1785,9 @@ export default function ImageStudio({
                   </PromptPopover>
                 )}
               </div>
+
+              </>
+              )}
 
               {/* Quality/resolution button (represented as Diamond icon) */}
               {showQualityBtn && (

@@ -83,6 +83,25 @@ async function submitAndPoll(endpoint, payload, key, onRequestId, maxAttempts = 
 }
 
 export async function generateImage(apiKey, params) {
+    if (params.model === "cloudflare-flux-schnell") {
+        const response = await fetch("/api/ai/cloudflare-image", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                prompt: params.prompt,
+                ...(Number.isFinite(params.seed) && params.seed !== -1
+                    ? { seed: params.seed }
+                    : {}),
+            }),
+            cache: "no-store",
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.error || `Cloudflare image request failed (HTTP ${response.status}).`);
+        }
+        if (!data.url) throw new Error("Cloudflare returned no image.");
+        return data;
+    }
     const modelInfo = getModelById(params.model);
     const endpoint = modelInfo?.endpoint || params.model;
     const payload = {
