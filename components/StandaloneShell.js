@@ -11,6 +11,7 @@ const DesignAgentStudio = dynamic(() => import('studio').then(mod => mod.DesignA
 });
 import axios from 'axios';
 import ApiKeyModal from './ApiKeyModal';
+import FreeLLMChat from './FreeLLMChat';
 import ThemeToggle from './ThemeToggle';
 import { getCommonCopy, getLocaleConfig, localizeStudioPath } from '@/lib/locales';
 
@@ -174,6 +175,15 @@ const TABS = [
     )
   },
   {
+    id: 'ai-chat',
+    label: 'AI Chat',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8A8.5 8.5 0 0 1 8.7 3.9a8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/>
+      </svg>
+    )
+  },
+  {
     id: 'design-agent',
     label: 'Design Agent',
     icon: (
@@ -248,7 +258,7 @@ const NAVIGATION_CATEGORIES = [
   {
     id: 'agents-automation',
     label: 'Agents & Automation',
-    tabIds: ['agents', 'workflows'],
+    tabIds: ['agents', 'workflows', 'ai-chat'],
     icon: (
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="3" width="6" height="6" rx="1"/>
@@ -531,6 +541,14 @@ export default function StandaloneShell({ locale = 'en' }) {
     setActiveTab(tabId);
   }, [studioPath]);
 
+  const handlePromptHandoff = useCallback((prompt, target) => {
+    const tabId = target === 'video' ? 'video' : 'image';
+    window.dispatchEvent(new CustomEvent('creative-prompt-handoff', {
+      detail: { prompt, target: tabId },
+    }));
+    handleTabChange(tabId);
+  }, [handleTabChange]);
+
   const handleOpenNotification = useCallback((notification) => {
     handleTabChange(notification.tabId);
     dismissNotification(notification.id);
@@ -677,7 +695,7 @@ export default function StandaloneShell({ locale = 'en' }) {
     </div>
   );
 
-  if (!apiKey) {
+  if (!apiKey && activeTab !== 'ai-chat') {
     return <ApiKeyModal onSave={handleKeySave} locale={locale} />;
   }
 
@@ -1025,6 +1043,9 @@ export default function StandaloneShell({ locale = 'en' }) {
         <div className={activeTab === 'agents' ? "h-full w-full" : "hidden"}>
           <AgentStudio apiKey={apiKey} locale={locale} isHeaderVisible={isHeaderVisible} onToggleHeader={setIsHeaderVisible} />
         </div>
+        <div className={activeTab === 'ai-chat' ? "h-full w-full" : "hidden"}>
+          <FreeLLMChat onApplyPrompt={handlePromptHandoff} />
+        </div>
         <div className={activeTab === 'design-agent' ? "h-full w-full" : "hidden"}>
           {activeTab === 'design-agent' && (
             <DesignAgentStudio
@@ -1190,7 +1211,7 @@ export default function StandaloneShell({ locale = 'en' }) {
                    {copy.settingsModal.activeApiKey}
                 </label>
                 <div className="text-[13px] font-mono text-white/80">
-                  {apiKey.slice(0, 8)}••••••••••••••••
+                  {apiKey ? `${apiKey.slice(0, 8)}••••••••••••••••` : 'No MuAPI key connected'}
                 </div>
               </div>
             </div>

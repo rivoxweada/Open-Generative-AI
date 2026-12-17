@@ -781,6 +781,7 @@ export default function VideoStudio({
   droppedFiles,
   onFilesHandled,
   locale = "en",
+  onPromptHandoff,
 }) {
   const copy = useMemo(() => resolveCopy(en, zh, locale), [locale]);
   const LEGACY_PERSIST_KEY = "hg_video_studio_persistent";
@@ -865,6 +866,15 @@ export default function VideoStudio({
 
   // ── prompt ──
   const [prompt, setPrompt] = useState("");
+  useEffect(() => {
+    const receivePrompt = (event) => {
+      if (event.detail?.target === "video" && typeof event.detail.prompt === "string") {
+        setPrompt(event.detail.prompt);
+      }
+    };
+    window.addEventListener("creative-prompt-handoff", receivePrompt);
+    return () => window.removeEventListener("creative-prompt-handoff", receivePrompt);
+  }, []);
 
   // ── refs ──
   const containerRef = useRef(null);

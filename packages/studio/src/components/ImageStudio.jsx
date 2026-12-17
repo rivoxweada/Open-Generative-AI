@@ -978,6 +978,7 @@ export default function ImageStudio({
   droppedFiles,
   onFilesHandled,
   locale = "en",
+  onPromptHandoff,
 }) {
   const copy = resolveCopy(en, zh, locale);
   const LEGACY_PERSIST_KEY = "hg_image_studio_persistent";
@@ -1005,6 +1006,15 @@ export default function ImageStudio({
 
   // ── Prompt / upload state ───────────────────────────────────────────────
   const [prompt, setPrompt] = useState("");
+  useEffect(() => {
+    const receivePrompt = (event) => {
+      if (event.detail?.target === "image" && typeof event.detail.prompt === "string") {
+        setPrompt(event.detail.prompt);
+      }
+    };
+    window.addEventListener("creative-prompt-handoff", receivePrompt);
+    return () => window.removeEventListener("creative-prompt-handoff", receivePrompt);
+  }, []);
   const [uploadedImageUrls, setUploadedImageUrls] = useState([]);
   const [swapImageUrl, setSwapImageUrl] = useState(null);
   const [uploadHistory, setUploadHistory] = useState([]); // persisted reference images history

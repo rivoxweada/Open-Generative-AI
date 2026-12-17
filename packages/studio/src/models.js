@@ -229,6 +229,29 @@ const LTX_GENERATE_AUDIO_INPUT = Object.freeze({
 
 export const t2iModels = [
   {
+    "id": "cloudflare-flux-schnell",
+    "name": "FLUX.1 Schnell (Cloudflare Free)",
+    "endpoint": "cloudflare-flux-schnell",
+    "inputs": {
+      "prompt": {
+        "type": "string",
+        "title": "Prompt",
+        "name": "prompt",
+        "description": "Describe the image to generate."
+      },
+      "aspect_ratio": {
+        "enum": ["1:1", "3:4", "4:3", "9:16", "16:9", "3:2", "2:3", "5:4", "4:5", "21:9"],
+        "title": "Aspect Ratio",
+        "name": "aspect_ratio",
+        "type": "string",
+        "description": "Aspect ratio of the output image.",
+        "default": "1:1"
+      }
+    },
+    "provider": "cloudflare",
+    "provider_name": "Cloudflare"
+  },
+  {
     "id": "nano-banana",
     "name": "Nano Banana",
     "endpoint": "nano-banana",
