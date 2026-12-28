@@ -30,6 +30,24 @@ contextBridge.exposeInMainWorld('localAI', {
         uploadFile: (payload) => ipcRenderer.invoke('wan2gp:upload-file', payload),
     },
 
+    // ── Private cloud-worker credential management ───────────────────────
+    wan2gpWorker: {
+        getConfig: () => ipcRenderer.invoke('wan2gp-worker:config'),
+        setServerUrl: (url) => ipcRenderer.invoke('wan2gp-worker:set-server-url', url),
+        pair: (code) => ipcRenderer.invoke('wan2gp-worker:pair', code),
+        tokenStatus: () => ipcRenderer.invoke('wan2gp-worker:token-status'),
+        saveToken: (token) => ipcRenderer.invoke('wan2gp-worker:save-token', token),
+        clearToken: () => ipcRenderer.invoke('wan2gp-worker:clear-token'),
+        start: () => ipcRenderer.invoke('wan2gp-worker:start'),
+        stop: () => ipcRenderer.invoke('wan2gp-worker:stop'),
+        status: () => ipcRenderer.invoke('wan2gp-worker:status'),
+        onStatus: (callback) => {
+            const listener = (_, data) => callback(data);
+            ipcRenderer.on('wan2gp-worker:status', listener);
+            return () => ipcRenderer.removeListener('wan2gp-worker:status', listener);
+        },
+    },
+
     // Progress events — both engines emit on local-ai:progress
     onProgress: (callback) => {
         const listener = (_, data) => callback(data);

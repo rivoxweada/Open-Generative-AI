@@ -2316,7 +2316,14 @@ export default function VideoStudio({
       }
     } catch (e) {
       console.error("[VideoStudio]", e);
-      const errMsg = formatErrorMessage(e, copy.errors.videoGenerationFailed);
+
+      const rawError = String(e?.message || e || "");
+      const quotaMatch = rawError.match(/Try again in ([0-9:]+)/i);
+
+      const errMsg = /ZeroGPU quota exceeded/i.test(rawError)
+        ? `Hugging Face free GPU quota exceeded. Please try again${quotaMatch ? ` in ${quotaMatch[1]}` : " after your quota resets"}. No video was generated.`
+        : formatErrorMessage(e, copy.errors.videoGenerationFailed);
+
       if (onGenerationError) onGenerationError(errMsg);
       else toast.error(errMsg);
     } finally {

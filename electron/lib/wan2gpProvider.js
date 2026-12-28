@@ -10,7 +10,7 @@
 // WanGP's Gradio UI is not an API: its ~700 endpoints are internal UI callbacks
 // bound to browser state, so pointing the app at the Gradio port cannot work.
 
-const { ipcMain, app, BrowserWindow, dialog } = require('electron');
+const { ipcMain, app, BrowserWindow, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -20,9 +20,49 @@ const { WAN2GP_CATALOG, getModelById, buildWan2gpSettings } = require('./wan2gpC
 const local = require('./wan2gpLocal');
 const { createMcpClient, normalizeMcpUrl } = require('./wan2gpMcp');
 const { resolveInputPath } = require('./wan2gpInputs');
+const { Wan2gpWorker } = require('./wan2gpWorker');
 
 const CONFIG_DIR = path.join(app.getPath('userData'), 'local-ai');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'wan2gp.json');
+const WORKER_TOKEN_FILE = path.join(CONFIG_DIR, 'wan2gp-worker-token.enc');
+const wan2gpWorkerConfigFile = path.join(CONFIG_DIR, 'wan2gp-worker.json');
+const { normalizeBaseUrl } = require('./wan2gpWorker');
+function readWorkerConfig() {
+    try {
+        const data = JSON.parse(fs.readFileSync(wan2gpWorkerConfigFile, 'utf8'));
+        return { serverUrl: data.serverUrl || '' };
+    } catch {
+        return { serverUrl: '' };
+    }
+}
+function writeWorkerServerUrl(value) {
+    const serverUrl = value ? normalizeBaseUrl(value) : '';
+    fs.mkdirSync(CONFIG_DIR, { recursive: true });
+    const temporaryPath = `${wan2gpWorkerConfigFile}.tmp`;
+    try {
+        fs.writeFileSync(temporaryPath, JSON.stringify({ serverUrl }, null, 2), { mode: 0o600 });
+        fs.renameSync(temporaryPath, wan2gpWorkerConfigFile);
+    } catch (error) {
+        try { fs.rmSync(temporaryPath, { force: true }); } catch {}
+        throw error;
+    }
+    return { serverUrl };
+}
+
+const workerTokenStore = new (require('./wan2gpWorkerTokenStore').Wan2gpWorkerTokenStore)({
+    safeStorage,
+    filePath: WORKER_TOKEN_FILE,
+});
+
+const worker = new Wan2gpWorker({
+    execute: executeWorkerGeneration,
+    onStatus: (status) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) win.webContents.send('wan2gp-worker:status', status);
+        }
+    },
+});
+
 const WORK_DIR = path.join(resolveLocalAiPaths({ userDataPath: app.getPath('userData') }).dataDir, 'wan2gp');
 const INPUTS_DIR = path.join(WORK_DIR, 'inputs');
 const RUNS_DIR = path.join(WORK_DIR, 'runs');
@@ -229,6 +269,69 @@ function cancelGeneration() {
 function getMainWindow() { return BrowserWindow.getAllWindows()[0] || null; }
 
 function register() {
+    ipcMain.handle('wan2gp-worker:config', () => ({
+        ...readWorkerConfig(),
+        configured: fs.existsSync(WORKER_TOKEN_FILE),
+    }));
+    ipcMain.handle('wan2gp-worker:set-server-url', (_, url) => ({
+        ok: true,
+        config: writeWorkerServerUrl(url),
+    }));
+    ipcMain.handle('wan2gp-worker:pair', async (_, pairingCode) => {
+        const code = typeof pairingCode === 'string' ? pairingCode.trim() : '';
+        if (!/^[a-f0-9]{64}$/i.test(code)) {
+            throw new Error('Enter a valid 10-minute pairing code.');
+        }
+        const config = readWorkerConfig();
+        if (!config.serverUrl) throw new Error('Set the cloud server URL first.');
+        if (!safeStorage.isEncryptionAvailable()) {
+            throw new Error('Secure credential storage is unavailable on this device.');
+        }
+
+        const response = await fetch(`${config.serverUrl}/api/worker/pair`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ pairingCode: code }),
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok) {
+            throw new Error(data?.error || `Pairing failed (HTTP ${response.status}).`);
+        }
+        if (typeof data?.token !== 'string' || data.token.length < 32 || data.token.length > 256) {
+            throw new Error('Cloud app returned an invalid device credential.');
+        }
+
+        workerTokenStore.save(data.token);
+        return { ok: true, device: data.device || null, configured: true };
+    });
+
+    // Cloud worker credentials are encrypted by Electron's OS-backed safeStorage.
+    // Never return the token to the renderer after it has been saved.
+    ipcMain.handle('wan2gp-worker:token-status', () => ({
+        configured: fs.existsSync(WORKER_TOKEN_FILE),
+        encryptionAvailable: safeStorage.isEncryptionAvailable(),
+        storageBackend: safeStorage.getSelectedStorageBackend?.() || 'unknown',
+    }));
+    ipcMain.handle('wan2gp-worker:save-token', (_, token) => {
+        workerTokenStore.save(token);
+        return { ok: true, configured: true };
+    });
+    ipcMain.handle('wan2gp-worker:clear-token', async () => {
+        if (worker.running) await worker.stop();
+        workerTokenStore.clear();
+        return { ok: true, configured: false };
+    });
+    ipcMain.handle('wan2gp-worker:start', async () => {
+        const config = readWorkerConfig();
+        if (!config.serverUrl) throw new Error('Set the cloud server URL first.');
+        const token = workerTokenStore.load();
+        if (!token) throw new Error('Save a device token before starting the worker.');
+        return worker.start({ serverUrl: config.serverUrl, token });
+    });
+    ipcMain.handle('wan2gp-worker:stop', () => worker.stop());
+    ipcMain.handle('wan2gp-worker:status', () => worker.status());
+
+
     ipcMain.handle('wan2gp:get-config', () => {
         const cfg = readConfig();
         return { ...cfg, mode: engineMode(cfg), defaultPython: cfg.dir ? local.defaultPythonPath(cfg.dir) : '' };
@@ -253,8 +356,72 @@ function register() {
     ipcMain.handle('wan2gp:cancel-generation', () => cancelGeneration());
     ipcMain.handle('wan2gp:upload-file', (_, payload) => saveInput(payload));
 
-    // Never leave a detached wgp.py running after the app quits.
-    app.on('before-quit', () => cancelGeneration());
+    // Stop the outbound worker and any active Wan2GP process during shutdown.
+    app.on('before-quit', () => {
+        cancelGeneration();
+        worker.stop().catch(() => {});
+    });
 }
 
-module.exports = { register, WAN2GP_CATALOG };
+async function executeWorkerGeneration(payload, { signal, onProgress } = {}) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        throw new Error('Invalid worker generation payload.');
+    }
+
+    const allowed = new Set([
+        'model',
+        'prompt',
+        'negative_prompt',
+        'aspect_ratio',
+        'seed',
+        'steps',
+        'video_length',
+    ]);
+
+    for (const key of Object.keys(payload)) {
+        if (!allowed.has(key)) {
+            throw new Error(`Unsupported worker parameter: ${key}`);
+        }
+    }
+
+    if (typeof payload.prompt !== 'string' || !payload.prompt.trim()) {
+        throw new Error('A non-empty video prompt is required.');
+    }
+
+    const model = getModelById(payload.model);
+    if (!model || model.type !== 'video') {
+        throw new Error('The worker only accepts supported Wan2GP video models.');
+    }
+
+    if (model.needsImage) {
+        throw new Error('Image-to-video is not enabled for cloud worker jobs yet.');
+    }
+
+    if (signal?.aborted) throw new Error('Generation cancelled');
+    const onAbort = () => cancelGeneration();
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    let result;
+    try {
+        result = await generate(payload, {
+            webContents: {
+                send(channel, data) {
+                    if (channel === 'local-ai:progress') onProgress?.(data);
+                },
+            },
+        });
+    } finally {
+        signal?.removeEventListener('abort', onAbort);
+    }
+
+    const stat = fs.statSync(result.path);
+    return {
+        path: result.path,
+        filename: path.basename(result.path),
+        mediaType: result.mediaType,
+        size: stat.size,
+        seed: result.seed,
+    };
+}
+
+module.exports = { register, WAN2GP_CATALOG, executeWorkerGeneration };

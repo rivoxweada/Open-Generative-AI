@@ -81,6 +81,12 @@ test('wan2gp:generate does not read a start frame outside the inputs folder', as
         app: { getPath: () => userData, on() {} },
         BrowserWindow: { getAllWindows: () => [] },
         dialog: {},
+        safeStorage: {
+            isEncryptionAvailable: () => true,
+            getSelectedStorageBackend: () => 'gnome_libsecret',
+            encryptString: (value) => Buffer.from(value),
+            decryptString: (value) => value.toString(),
+        },
     };
     Module._load = function (request, ...rest) {
         return request === 'electron' ? stub : origLoad.call(this, request, ...rest);

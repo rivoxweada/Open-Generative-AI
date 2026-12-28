@@ -12198,6 +12198,148 @@ export const t2vModels = [
     "required": ["prompt"],
     "provider": "fal",
     "provider_name": "FAL"
+  },
+  {
+    "id": "hf-wan-2-2-5b-t2v",
+    "name": "Wan 2.2 5B (Hugging Face)",
+    "family": "hf-wan-2-2-5b",
+    "endpoint": "huggingface/wan-2.2-5b-text-to-video",
+    "executionProvider": "huggingface-wan",
+    "hasPrompt": true,
+    "promptRequired": true,
+    "inputs": {
+      "prompt": {
+        "type": "string",
+        "title": "Prompt",
+        "name": "prompt"
+      },
+      "duration": {
+        "type": "int",
+        "title": "Duration (seconds)",
+        "name": "duration",
+        "default": 2,
+        "minValue": 1,
+        "maxValue": 8,
+        "step": 1
+      },
+      "height": {
+        "type": "int",
+        "title": "Output Height",
+        "name": "height",
+        "default": 896,
+        "minValue": 256,
+        "maxValue": 1024,
+        "step": 32
+      },
+      "width": {
+        "type": "int",
+        "title": "Output Width",
+        "name": "width",
+        "default": 896,
+        "minValue": 256,
+        "maxValue": 1024,
+        "step": 32
+      },
+      "negative_prompt": {
+        "type": "string",
+        "title": "Negative Prompt",
+        "name": "negative_prompt",
+        "default": ""
+      },
+      "guidance_scale": {
+        "type": "number",
+        "title": "Guidance Scale",
+        "name": "guidance_scale",
+        "default": 0,
+        "minValue": 0,
+        "maxValue": 5,
+        "step": 0.1
+      },
+      "steps": {
+        "type": "int",
+        "title": "Inference Steps",
+        "name": "steps",
+        "default": 4,
+        "minValue": 1,
+        "maxValue": 8,
+        "step": 1
+      },
+      "seed": {
+        "type": "int",
+        "title": "Seed",
+        "name": "seed",
+        "default": 42,
+        "minValue": 0,
+        "maxValue": 2147483647,
+        "step": 1
+      },
+      "randomize_seed": {
+        "type": "boolean",
+        "title": "Randomize Seed",
+        "name": "randomize_seed",
+        "default": true
+      }
+    },
+    "required": ["prompt"],
+    "provider": "huggingface",
+    "provider_name": "Hugging Face"
+  },
+  {
+    "id": "wan2gp-wan22-t2v",
+    "name": "Wan 2.2 14B (Wan2GP)",
+    "family": "wan2gp-wan22",
+    "endpoint": "wan2gp/wan22-t2v",
+    "executionProvider": "wan2gp",
+    "hasPrompt": true,
+    "promptRequired": true,
+    "inputs": {
+      "prompt": {"type": "string", "title": "Prompt", "name": "prompt"},
+      "aspect_ratio": {
+        "type": "string", "title": "Aspect Ratio", "name": "aspect_ratio",
+        "enum": ["16:9", "9:16", "1:1", "4:3", "3:4"], "default": "16:9"
+      }
+    },
+    "required": ["prompt"],
+    "provider": "alibaba",
+    "provider_name": "Wan2GP"
+  },
+  {
+    "id": "wan2gp-hunyuan-video-1-5-t2v",
+    "name": "HunyuanVideo 1.5 (Wan2GP)",
+    "family": "wan2gp-hunyuan-1-5",
+    "endpoint": "wan2gp/hunyuan-video-1-5-t2v",
+    "executionProvider": "wan2gp",
+    "hasPrompt": true,
+    "promptRequired": true,
+    "inputs": {
+      "prompt": {"type": "string", "title": "Prompt", "name": "prompt"},
+      "aspect_ratio": {
+        "type": "string", "title": "Aspect Ratio", "name": "aspect_ratio",
+        "enum": ["16:9", "9:16", "1:1", "4:3", "3:4"], "default": "16:9"
+      }
+    },
+    "required": ["prompt"],
+    "provider": "tencent",
+    "provider_name": "Wan2GP"
+  },
+  {
+    "id": "wan2gp-ltx2-distilled-t2v",
+    "name": "LTX-2 Distilled (Wan2GP)",
+    "family": "wan2gp-ltx2-distilled",
+    "endpoint": "wan2gp/ltx2-distilled-t2v",
+    "executionProvider": "wan2gp",
+    "hasPrompt": true,
+    "promptRequired": true,
+    "inputs": {
+      "prompt": {"type": "string", "title": "Prompt", "name": "prompt"},
+      "aspect_ratio": {
+        "type": "string", "title": "Aspect Ratio", "name": "aspect_ratio",
+        "enum": ["16:9", "9:16", "1:1", "4:3", "3:4"], "default": "16:9"
+      }
+    },
+    "required": ["prompt"],
+    "provider": "lightricks",
+    "provider_name": "Wan2GP"
   }
 ];
 

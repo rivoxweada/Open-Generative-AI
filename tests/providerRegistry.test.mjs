@@ -14,7 +14,7 @@ import {
 test("only real execution adapters are marked integrated", () => {
   assert.deepEqual(
     getIntegratedProviders().map((provider) => provider.id).sort(),
-    ["cloudflare", "fal", "muapi"],
+    ["cloudflare", "fal", "huggingface-wan", "muapi", "wan2gp"],
   );
 });
 
@@ -158,6 +158,49 @@ test("FAL is selected only for explicitly assigned video models", () => {
       { id: "fal-vidu-q3-t2v", provider: "vidu", executionProvider: "fal" },
       "image",
     ),
+    /does not support capability/,
+  );
+});
+
+
+test("Hugging Face Wan is selected only for explicitly assigned video models", () => {
+  const model = {
+    id: "hf-wan-2-2-5b-t2v",
+    provider: "huggingface",
+    executionProvider: "huggingface-wan",
+  };
+
+  assert.deepEqual(
+    resolveExecutionTransport(model, "video"),
+    {
+      providerId: "huggingface-wan",
+      transport: "huggingface-wan",
+      capability: "video",
+    },
+  );
+
+  assert.throws(
+    () => resolveExecutionProvider(model, "image"),
+    /does not support capability/,
+  );
+});
+
+
+test("Wan2GP is selected only for explicitly assigned video models", () => {
+  const model = {
+    id: "wan2gp-wan22-t2v",
+    provider: "alibaba",
+    executionProvider: "wan2gp",
+  };
+
+  assert.deepEqual(resolveExecutionTransport(model, "video"), {
+    providerId: "wan2gp",
+    transport: "wan2gp",
+    capability: "video",
+  });
+
+  assert.throws(
+    () => resolveExecutionProvider(model, "image"),
     /does not support capability/,
   );
 });

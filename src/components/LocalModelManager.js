@@ -252,6 +252,133 @@ function Wan2gpConfigBar(onChange) {
         } finally { saveBtn.disabled = false; }
     };
 
+    // ── Outbound laptop worker for hosted Wan2GP jobs
+    const workerSection = document.createElement('div');
+    workerSection.className = 'flex flex-col gap-2 mt-2 p-3 rounded-xl bg-white/3 border border-white/5';
+    workerSection.innerHTML = `
+        <div class="flex flex-col gap-0.5">
+            <span class="text-xs font-bold text-white">Cloud Wan2GP worker</span>
+            <span class="text-[11px] text-muted leading-relaxed">Connect this laptop to your hosted app. The worker makes outbound connections only; it does not expose your laptop to the internet.</span>
+        </div>
+        <label class="text-[10px] font-bold text-secondary uppercase tracking-wider" for="wan2gp-worker-url">Cloud app URL</label>
+        <input id="wan2gp-worker-url" type="url" placeholder="https://your-app.example.com" class="${inputClass}"/>
+        <label class="text-[10px] font-bold text-secondary uppercase tracking-wider" for="wan2gp-worker-pairing-code">One-time pairing code</label>
+        <input id="wan2gp-worker-pairing-code" type="password" autocomplete="off" spellcheck="false" placeholder="Paste the 64-character code from your cloud app" class="${inputClass}"/>
+        <div class="flex flex-wrap items-center gap-2 justify-end">
+            <button id="wan2gp-worker-pair" class="${secondaryBtn}">Pair laptop</button>
+        </div>
+        <label class="text-[10px] font-bold text-secondary uppercase tracking-wider" for="wan2gp-worker-token">Manual device token (fallback)</label>
+        <input id="wan2gp-worker-token" type="password" autocomplete="off" placeholder="Paste an existing device token" class="${inputClass}"/>
+        <div class="flex flex-wrap items-center gap-2 justify-end">
+            <button id="wan2gp-worker-save" class="${secondaryBtn}">Save connection</button>
+            <button id="wan2gp-worker-start" class="px-3 py-1.5 rounded-lg text-xs font-bold bg-primary text-black">Start worker</button>
+            <button id="wan2gp-worker-stop" class="${secondaryBtn}">Stop worker</button>
+        </div>
+        <div id="wan2gp-worker-status" class="text-[11px] text-muted whitespace-pre-wrap break-words">Checking worker status…</div>
+    `;
+    wrap.appendChild(workerSection);
+
+    const workerUrl = workerSection.querySelector('#wan2gp-worker-url');
+    const workerToken = workerSection.querySelector('#wan2gp-worker-token');
+    const workerPairingCode = workerSection.querySelector('#wan2gp-worker-pairing-code');
+    const workerPair = workerSection.querySelector('#wan2gp-worker-pair');
+    const workerStatus = workerSection.querySelector('#wan2gp-worker-status');
+    const workerSave = workerSection.querySelector('#wan2gp-worker-save');
+    const workerStart = workerSection.querySelector('#wan2gp-worker-start');
+    const workerStop = workerSection.querySelector('#wan2gp-worker-stop');
+
+    const refreshWorkerStatus = async () => {
+        try {
+            const [config, tokenInfo, status] = await Promise.all([
+                localAI.getWan2gpWorkerConfig(),
+                localAI.getWan2gpWorkerTokenStatus(),
+                localAI.getWan2gpWorkerStatus(),
+            ]);
+            if (!workerUrl.value) workerUrl.value = config.serverUrl || '';
+            const state = status.running
+                ? (status.activeJobId ? `Running · job ${status.activeJobId}` : 'Running · waiting for jobs')
+                : 'Stopped';
+            workerStatus.textContent = `${state}\nServer: ${config.serverUrl || 'not set'}\nDevice token: ${tokenInfo.configured ? 'saved securely' : 'not saved'}`;
+            workerStatus.className = `text-[11px] whitespace-pre-wrap break-words ${status.running ? 'text-green-400' : 'text-muted'}`;
+        } catch (error) {
+            workerStatus.textContent = `Worker status error: ${error.message}`;
+            workerStatus.className = 'text-[11px] text-red-400 whitespace-pre-wrap break-words';
+        }
+    };
+
+    workerPair.onclick = async () => {
+        workerPair.disabled = true;
+        try {
+            await localAI.setWan2gpWorkerServerUrl(workerUrl.value.trim());
+            const result = await localAI.pairWan2gpWorker(workerPairingCode.value.trim());
+            workerPairingCode.value = '';
+            workerStatus.textContent = `Laptop paired${result.device?.label ? ` · ${result.device.label}` : ''}. Device token saved securely.`;
+            await refreshWorkerStatus();
+        } catch (error) {
+            workerStatus.textContent = error.message;
+            workerStatus.className = 'text-[11px] text-red-400 whitespace-pre-wrap break-words';
+        } finally {
+            workerPair.disabled = false;
+        }
+    };
+
+    workerSave.onclick = async () => {
+        workerSave.disabled = true;
+        try {
+            await localAI.setWan2gpWorkerServerUrl(workerUrl.value.trim());
+            if (workerToken.value.trim()) {
+                await localAI.saveWan2gpWorkerToken(workerToken.value.trim());
+                workerToken.value = '';
+            }
+            workerStatus.textContent = 'Connection settings saved.';
+            await refreshWorkerStatus();
+        } catch (error) {
+            workerStatus.textContent = error.message;
+            workerStatus.className = 'text-[11px] text-red-400 whitespace-pre-wrap break-words';
+        } finally {
+            workerSave.disabled = false;
+        }
+    };
+
+    workerStart.onclick = async () => {
+        workerStart.disabled = true;
+        try {
+            await localAI.startWan2gpWorker();
+            await refreshWorkerStatus();
+        } catch (error) {
+            workerStatus.textContent = error.message;
+            workerStatus.className = 'text-[11px] text-red-400 whitespace-pre-wrap break-words';
+        } finally {
+            workerStart.disabled = false;
+        }
+    };
+
+    workerStop.onclick = async () => {
+        workerStop.disabled = true;
+        try {
+            await localAI.stopWan2gpWorker();
+            await refreshWorkerStatus();
+        } catch (error) {
+            workerStatus.textContent = error.message;
+            workerStatus.className = 'text-[11px] text-red-400 whitespace-pre-wrap break-words';
+        } finally {
+            workerStop.disabled = false;
+        }
+    };
+
+    refreshWorkerStatus();
+    const workerStatusUnsubscribe = window.localAI?.wan2gpWorker?.onStatus?.(() => refreshWorkerStatus());
+    // Keep the listener tied to the settings panel's lifetime when it is removed.
+    if (workerStatusUnsubscribe) {
+        const observer = new MutationObserver(() => {
+            if (!wrap.isConnected) {
+                workerStatusUnsubscribe();
+                observer.disconnect();
+            }
+        });
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+    }
+
     return wrap;
 }
 

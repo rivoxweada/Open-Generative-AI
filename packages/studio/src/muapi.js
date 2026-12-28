@@ -285,12 +285,199 @@ async function generateFalVideo(params) {
     throw new Error("FAL video generation is taking longer than expected. Check the provider queue and try again later.");
 }
 
+async function generateHuggingFaceWanVideo(apiKey, params) {
+    const post = async (body) => {
+        const response = await fetch('/api/ai/huggingface-wan', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                ...(apiKey ? { 'x-api-key': apiKey } : {}),
+            },
+            body: JSON.stringify(body),
+            cache: 'no-store',
+        });
+
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(result.error || `Hugging Face Wan request failed (HTTP ${response.status}).`);
+        }
+        return result;
+    };
+
+    const submitted = await post({
+        prompt: params.prompt,
+        duration: params.duration,
+        height: params.height,
+        width: params.width,
+        negative_prompt: params.negative_prompt,
+        guidance_scale: params.guidance_scale,
+        steps: params.steps,
+        seed: params.seed,
+        randomize_seed: params.randomize_seed,
+    });
+
+    if (!submitted.request_id || !submitted.status_token) {
+        throw new Error("Hugging Face returned an incomplete queue response.");
+    }
+
+    if (params.onRequestId) params.onRequestId(submitted.request_id);
+
+    const startedAt = Date.now();
+    const timeoutMs = 15 * 60 * 1000;
+
+    while (Date.now() - startedAt < timeoutMs) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+
+        const result = await post({
+            action: "status",
+            request_id: submitted.request_id,
+            status_token: submitted.status_token,
+        });
+
+        if (result.status === "COMPLETED" && result.url) {
+            return {
+                url: result.url,
+                request_id: submitted.request_id,
+                model: params.model,
+            };
+        }
+
+        if (result.status === "FAILED") {
+            throw new Error(result.error || "Hugging Face Wan generation failed.");
+        }
+
+        if (!["IN_QUEUE", "IN_PROGRESS"].includes(result.status)) {
+            throw new Error("Hugging Face returned an unrecognized job status.");
+        }
+    }
+
+    throw new Error(
+        "Hugging Face Wan has not finished within 15 minutes. The job may still be running on the server; check the job again before submitting another generation."
+    );
+}
+
 export async function generateVideo(apiKey, params) {
     const modelInfo = getVideoModelById(params.model);
     const execution = resolveExecutionTransport(modelInfo || { provider: 'muapi' }, 'video');
 
     if (execution.transport === "fal") {
         return generateFalVideo(params);
+    }
+
+    if (execution.transport === "huggingface-wan") {
+        assertRequiredPrompt(modelInfo, params);
+        return generateHuggingFaceWanVideo(apiKey, params);
+    }
+
+    if (execution.transport === "wan2gp") {
+        assertRequiredPrompt(modelInfo, params);
+
+        if (typeof window === "undefined") {
+            throw new Error("Wan2GP generation requires a browser environment.");
+        }
+
+        let wan2gpAccessToken = window.localStorage.getItem("wan2gpStudioToken") || "";
+        if (!wan2gpAccessToken) {
+            wan2gpAccessToken = window.prompt("Enter your paired Wan2GP Studio token:") || "";
+            if (wan2gpAccessToken) {
+                window.localStorage.setItem("wan2gpStudioToken", wan2gpAccessToken);
+            }
+        }
+        if (!wan2gpAccessToken) {
+            throw new Error("Pair this Studio installation with Wan2GP before generating.");
+        }
+
+        const headers = {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${wan2gpAccessToken}`,
+        };
+
+        const submitResponse = await fetch("/api/ai/wan2gp", {
+            method: "POST",
+            headers,
+            cache: "no-store",
+            body: JSON.stringify({
+                action: "generate",
+                model: params.model,
+                prompt: params.prompt,
+                aspect_ratio: params.aspect_ratio,
+                negative_prompt: params.negative_prompt,
+                seed: params.seed,
+                steps: params.steps,
+                video_length: params.video_length,
+            }),
+        });
+
+        const submitted = await submitResponse.json().catch(() => ({}));
+        if (!submitResponse.ok) {
+            throw new Error(submitted.error || `Wan2GP submission failed (HTTP ${submitResponse.status}).`);
+        }
+
+        const jobId = submitted.job?.id;
+        const statusToken = submitted.statusToken;
+        if (!jobId || !statusToken) {
+            throw new Error("Wan2GP returned an incomplete queue response.");
+        }
+
+        if (params.onRequestId) params.onRequestId(jobId);
+
+        const jobHeaders = { Authorization: `Bearer ${statusToken}` };
+        const startedAt = Date.now();
+        const timeoutMs = 30 * 60 * 1000;
+
+        while (Date.now() - startedAt < timeoutMs) {
+            await new Promise((resolve) => setTimeout(resolve, 3000));
+
+            const statusResponse = await fetch(
+                `/api/ai/wan2gp/jobs/${encodeURIComponent(jobId)}`,
+                { headers: jobHeaders, cache: "no-store" }
+            );
+            const status = await statusResponse.json().catch(() => ({}));
+
+            if (!statusResponse.ok) {
+                throw new Error(status.error || `Wan2GP status check failed (HTTP ${statusResponse.status}).`);
+            }
+
+            if (status.status === "completed") {
+                if (!status.resultUrl) {
+                    throw new Error("Wan2GP completed the job but did not provide a result URL.");
+                }
+
+                const resultResponse = await fetch(status.resultUrl, {
+                    headers: jobHeaders,
+                    cache: "no-store",
+                });
+
+                if (!resultResponse.ok) {
+                    const resultError = await resultResponse.json().catch(() => ({}));
+                    throw new Error(resultError.error || `Wan2GP video download failed (HTTP ${resultResponse.status}).`);
+                }
+
+                const contentType = resultResponse.headers.get("content-type") || "";
+                if (!contentType.includes("video/")) {
+                    throw new Error("Wan2GP returned an unexpected file instead of a video.");
+                }
+
+                const videoBlob = await resultResponse.blob();
+                if (!videoBlob.size) throw new Error("Wan2GP returned an empty video.");
+
+                return {
+                    url: URL.createObjectURL(videoBlob),
+                    request_id: jobId,
+                    model: params.model,
+                };
+            }
+
+            if (status.status === "failed" || status.status === "cancelled") {
+                throw new Error(status.error || `Wan2GP job ${status.status}.`);
+            }
+
+            if (!["queued", "claimed"].includes(status.status)) {
+                throw new Error(`Wan2GP returned an unrecognized job status: ${status.status || "missing"}.`);
+            }
+        }
+
+        throw new Error("Wan2GP generation is still running after 30 minutes. The job may continue on your laptop; check its status before submitting another generation.");
     }
 
     assertMuapiTransport(modelInfo, 'video');

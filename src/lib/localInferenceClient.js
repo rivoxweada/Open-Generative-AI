@@ -54,6 +54,44 @@ class LocalInferenceClient {
         if (!isLocalAIAvailable()) return null;
         return window.localAI.wan2gp.pickFolder();
     }
+
+    // Outbound cloud-worker controls. The device token never returns to this UI.
+    async getWan2gpWorkerConfig() {
+        if (!isLocalAIAvailable()) return { serverUrl: '', configured: false };
+        return window.localAI.wan2gpWorker.getConfig();
+    }
+    async setWan2gpWorkerServerUrl(url) {
+        if (!isLocalAIAvailable()) throw new Error('Desktop app required.');
+        return window.localAI.wan2gpWorker.setServerUrl(url);
+    }
+    async pairWan2gpWorker(code) {
+        if (!isLocalAIAvailable()) throw new Error('Desktop app required.');
+        return window.localAI.wan2gpWorker.pair(code);
+    }
+    async getWan2gpWorkerTokenStatus() {
+        if (!isLocalAIAvailable()) return { configured: false };
+        return window.localAI.wan2gpWorker.tokenStatus();
+    }
+    async saveWan2gpWorkerToken(token) {
+        if (!isLocalAIAvailable()) throw new Error('Desktop app required.');
+        return window.localAI.wan2gpWorker.saveToken(token);
+    }
+    async clearWan2gpWorkerToken() {
+        if (!isLocalAIAvailable()) throw new Error('Desktop app required.');
+        return window.localAI.wan2gpWorker.clearToken();
+    }
+    async startWan2gpWorker() {
+        if (!isLocalAIAvailable()) throw new Error('Desktop app required.');
+        return window.localAI.wan2gpWorker.start();
+    }
+    async stopWan2gpWorker() {
+        if (!isLocalAIAvailable()) throw new Error('Desktop app required.');
+        return window.localAI.wan2gpWorker.stop();
+    }
+    async getWan2gpWorkerStatus() {
+        if (!isLocalAIAvailable()) return { running: false, activeJobId: null };
+        return window.localAI.wan2gpWorker.status();
+    }
     async probeWan2gp(url) {
         if (!isLocalAIAvailable()) return { ok: false, error: 'Not in desktop app' };
         return window.localAI.wan2gp.probe(url);
