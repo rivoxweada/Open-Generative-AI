@@ -564,23 +564,84 @@ export function VideoStudio() {
             textarea.placeholder = t('video.placeholder');
         };
 
-        cloudPairBtn.onclick = async (e) => {
+        cloudPairBtn.onclick = (e) => {
             e.stopPropagation();
-            const code = window.prompt('Enter the one-time Main Video Studio pairing code:');
-            if (!code || !code.trim()) return;
 
-            cloudPairBtn.disabled = true;
-            cloudPairBtn.textContent = 'Pairing…';
-            try {
-                await window.localAI.wan2gpCloud.pairStudio(code.trim());
-                cloudPairBtn.textContent = 'Cloud Paired ✓';
-                alert('Main Video Studio paired successfully.');
-            } catch (error) {
-                cloudPairBtn.textContent = 'Pair Cloud';
-                alert(error?.message || 'Cloud pairing failed.');
-            } finally {
-                cloudPairBtn.disabled = false;
-            }
+            const overlay = document.createElement('div');
+            overlay.className = 'fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 p-4';
+            overlay.innerHTML = `
+                <div class="w-full max-w-md rounded-2xl border border-white/10 bg-[#15151c] p-6 shadow-2xl">
+                    <h3 class="text-lg font-bold text-white mb-2">Pair Main Video Studio</h3>
+                    <p class="text-sm text-white/60 mb-4">
+                        Enter the one-time pairing code generated in your Codespaces terminal.
+                    </p>
+                    <input type="text" autocomplete="off" spellcheck="false"
+                        placeholder="Paste your 64-character pairing code"
+                        class="w-full rounded-xl border border-white/15 bg-black/30 px-4 py-3 text-sm text-white outline-none focus:border-primary mb-3">
+                    <p class="pair-status text-xs text-white/50 mb-4">
+                        The code expires after 10 minutes.
+                    </p>
+                    <div class="flex justify-end gap-2">
+                        <button type="button" class="pair-cancel rounded-xl px-4 py-2 text-sm text-white/70 hover:bg-white/10">
+                            Cancel
+                        </button>
+                        <button type="button" class="pair-submit rounded-xl bg-primary px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+                            Pair
+                        </button>
+                    </div>
+                </div>
+            `;
+
+            const input = overlay.querySelector('input');
+            const status = overlay.querySelector('.pair-status');
+            const submit = overlay.querySelector('.pair-submit');
+            const cancel = overlay.querySelector('.pair-cancel');
+
+            const close = () => overlay.remove();
+            cancel.onclick = close;
+            overlay.addEventListener('click', (event) => {
+                if (event.target === overlay) close();
+            });
+            input.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') close();
+                if (event.key === 'Enter') submit.click();
+            });
+
+            submit.onclick = async () => {
+                const code = input.value.trim();
+                if (!/^[a-f0-9]{64}$/i.test(code)) {
+                    status.textContent = 'Enter the complete 64-character pairing code.';
+                    status.className = 'pair-status text-xs text-red-400 mb-4';
+                    return;
+                }
+
+                submit.disabled = true;
+                cancel.disabled = true;
+                input.disabled = true;
+                submit.textContent = 'Pairing…';
+                status.textContent = 'Connecting securely to your cloud service…';
+
+                try {
+                    await window.localAI.wan2gpCloud.pairStudio(code);
+                    cloudPairBtn.textContent = 'Cloud Paired ✓';
+                    cloudPairBtn.title = 'Main Video Studio is paired with the cloud service';
+                    status.textContent = 'Main Video Studio paired successfully.';
+                    status.className = 'pair-status text-xs text-green-400 mb-4';
+                    input.value = '';
+                    submit.textContent = 'Paired ✓';
+                    setTimeout(close, 1000);
+                } catch (error) {
+                    status.textContent = error?.message || 'Cloud pairing failed.';
+                    status.className = 'pair-status text-xs text-red-400 mb-4';
+                    submit.disabled = false;
+                    cancel.disabled = false;
+                    input.disabled = false;
+                    submit.textContent = 'Try Again';
+                }
+            };
+
+            document.body.appendChild(overlay);
+            input.focus();
         };
 
         controlsLeft.appendChild(cloudToggleBtn);
