@@ -782,7 +782,22 @@ export default function VideoStudio({
   onFilesHandled,
   locale = "en",
 }) {
-  const copy = useMemo(() => resolveCopy(en, zh, locale), [locale]);
+
+  // ── Wan2GP Studio pairing ──
+  const [studioPairingCode, setStudioPairingCode] = useState("");
+  const [studioPairingStatus, setStudioPairingStatus] = useState("checking");
+  const [studioPairingBusy, setStudioPairingBusy] = useState(false);
+  const [studioPairingError, setStudioPairingError] = useState("");
+
+  useEffect(() => {
+    try {
+      setStudioPairingStatus(
+        window.localStorage.getItem("wan2gpStudioToken") ? "paired" : "not-paired"
+      );
+    } catch {
+      setStudioPairingStatus("not-paired");
+    }
+  }, []);
   const LEGACY_PERSIST_KEY = "hg_video_studio_persistent";
   const PERSIST_KEY = scopedPersistKey(LEGACY_PERSIST_KEY, apiKey);
   useEffect(() => {
@@ -2489,12 +2504,112 @@ export default function VideoStudio({
     setOpenDropdown((prev) => (prev === type ? null : type));
   };
 
+
+  const handleStudioPair = async () => {
+    const pairingCode = studioPairingCode.trim();
+
+    if (!/^[a-f0-9]{64}$/i.test(pairingCode)) {
+      setStudioPairingError("Enter the complete 64-character pairing code.");
+      return;
+    }
+
+    setStudioPairingBusy(true);
+    setStudioPairingError("");
+
+    try {
+      const response = await fetch("/api/ai/wan2gp/client/pair", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        body: JSON.stringify({ pairingCode }),
+      });
+
+      const result = await response.json().catch(() => ({}));
+
+      if (!response.ok || typeof result.token !== "string" || !result.token) {
+        throw new Error(result.error || "Studio pairing failed.");
+      }
+
+      window.localStorage.setItem("wan2gpStudioToken", result.token);
+      setStudioPairingCode("");
+      setStudioPairingStatus("paired");
+      toast.success("Video Studio paired successfully.");
+    } catch (error) {
+      setStudioPairingError(error.message || "Unable to pair Video Studio.");
+    } finally {
+      setStudioPairingBusy(false);
+    }
+  };
+
   // ── render ────────────────────────────────────────────────────────────────
   return (
     <div
       ref={containerRef}
       className="w-full h-full flex flex-col items-center justify-center bg-app-bg relative overflow-hidden"
     >
+      {/* ── WAN2GP STUDIO PAIRING ── */}
+      <section className="w-full max-w-7xl mx-auto px-3 pt-3 shrink-0">
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-white">Wan2GP Cloud Connection</h2>
+              <p className="text-xs text-white/50 mt-1">
+                Pair this Video Studio with your connected Wan2GP worker.
+              </p>
+            </div>
+            <span className={`text-xs font-medium ${
+              studioPairingStatus === "paired" ? "text-emerald-400" :
+              studioPairingStatus === "checking" ? "text-white/40" : "text-amber-400"
+            }`}>
+              {studioPairingStatus === "paired" ? "Studio paired" :
+               studioPairingStatus === "checking" ? "Checking connection…" : "Studio not paired"}
+            </span>
+          </div>
+
+          {studioPairingStatus !== "paired" && (
+            <div className="mt-3 flex flex-col sm:flex-row gap-2">
+              <label className="sr-only" htmlFor="wan2gp-studio-pairing-code">
+                One-time Studio pairing code
+              </label>
+              <input
+                id="wan2gp-studio-pairing-code"
+                type="text"
+                value={studioPairingCode}
+                onChange={(event) => {
+                  setStudioPairingCode(event.target.value);
+                  setStudioPairingError("");
+                }}
+                placeholder="Paste your 64-character Studio pairing code"
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={64}
+                className="min-w-0 flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-primary"
+              />
+              <button
+                type="button"
+                onClick={handleStudioPair}
+                disabled={studioPairingBusy || studioPairingCode.trim().length !== 64}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-black transition-opacity disabled:opacity-40"
+              >
+                {studioPairingBusy ? "Pairing…" : "Pair Video Studio"}
+              </button>
+            </div>
+          )}
+
+          {studioPairingStatus === "paired" && (
+            <p className="mt-2 text-xs text-white/50">
+              This browser has a saved Studio credential. Your worker connection is managed separately.
+            </p>
+          )}
+
+          {studioPairingError && (
+            <p role="alert" className="mt-2 text-xs text-red-400">
+              {studioPairingError}
+            </p>
+          )}
+        </div>
+      </section>
+
       {/* ── CENTRAL GALLERY AREA ── */}
       <div className="flex-1 w-full max-w-7xl mx-auto overflow-y-auto custom-scrollbar pb-40 lg:pb-32 px-2">
         {history.length > 0 ? (
