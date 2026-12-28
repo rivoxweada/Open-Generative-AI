@@ -46,12 +46,19 @@ export function VideoStudio() {
     // model dropdown and generation use.
     const localT2V = isLocalAIAvailable() ? localT2VModels.map(adaptLocalToVideoEntry) : [];
     const localI2V = isLocalAIAvailable() ? localI2VModels.map(adaptLocalToVideoEntry) : [];
+    const cloudModelIds = new Set([
+        'wan2gp:wan22-t2v',
+        'wan2gp:hunyuan-video',
+        'wan2gp:ltx-video',
+    ]);
+    const cloudT2V = localT2V.filter(m => cloudModelIds.has(m.id));
     const allT2V = t2vModels;
     const allI2V = i2vModels;
     let useLocalModel = false;
+    let useCloudWorker = false;
     // id → { ready, unavailableReason, availabilityNote } from the Wan2GP engine
     let localAvailability = new Map();
-    const t2vList = () => useLocalModel ? localT2V : allT2V;
+    const t2vList = () => useCloudWorker ? cloudT2V : useLocalModel ? localT2V : allT2V;
     const i2vList = () => useLocalModel ? localI2V : allI2V;
 
     // --- State ---
@@ -457,6 +464,7 @@ export function VideoStudio() {
         localToggleBtn.onclick = async (e) => {
             e.stopPropagation();
             useLocalModel = !useLocalModel;
+            if (useLocalModel) useCloudWorker = false;
             updateLocalToggleStyle();
             // Uploads and video tools belong to one source — start clean after switching.
             if (v2vMode) {
@@ -470,7 +478,7 @@ export function VideoStudio() {
                 uploadedImageUrl = null;
                 imageMode = false;
             }
-            videoPickerBtn.classList.toggle('hidden', useLocalModel);
+            videoPickerBtn.classList.toggle('hidden', useLocalModel || useCloudWorker);
             if (useLocalModel) await refreshLocalAvailability();
             const list = getCurrentModels();
             const target = (useLocalModel && list.find(m => localAvailability.get(m.id)?.ready)) || list[0];
@@ -481,6 +489,102 @@ export function VideoStudio() {
             textarea.placeholder = t('video.placeholder');
         };
         controlsLeft.appendChild(localToggleBtn);
+    }
+
+
+    if (isLocalAIAvailable()) {
+        const cloudToggleBtn = document.createElement('button');
+        cloudToggleBtn.id = 'v-cloud-worker-toggle-btn';
+
+        const cloudPairBtn = document.createElement('button');
+        cloudPairBtn.id = 'v-cloud-worker-pair-btn';
+        cloudPairBtn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all border text-xs font-bold whitespace-nowrap bg-white/5 border-white/5 text-white/60 hover:bg-white/10';
+        cloudPairBtn.textContent = 'Pair Cloud';
+
+        const updateCloudToggleStyle = () => {
+            cloudToggleBtn.className = useCloudWorker
+                ? 'flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all border text-xs font-bold whitespace-nowrap bg-primary/20 border-primary/40 text-primary'
+                : 'flex items-center gap-1.5 px-3 py-2 rounded-xl transition-all border text-xs font-bold whitespace-nowrap bg-white/5 border-white/5 text-white/60 hover:bg-white/10';
+            cloudToggleBtn.textContent = '☁ Cloud Worker';
+        };
+
+        const refreshCloudPairStatus = async () => {
+            try {
+                const status = await window.localAI.wan2gpCloud.tokenStatus();
+                cloudPairBtn.textContent = status.configured ? 'Cloud Paired ✓' : 'Pair Cloud';
+                cloudPairBtn.title = status.configured
+                    ? 'Main Video Studio is paired with the cloud service'
+                    : 'Pair Main Video Studio with a one-time code';
+            } catch (error) {
+                cloudPairBtn.textContent = 'Pair Cloud';
+                console.warn('[VideoStudio] Could not read cloud pairing status:', error);
+            }
+        };
+
+        updateCloudToggleStyle();
+        refreshCloudPairStatus();
+
+        cloudToggleBtn.onclick = async (e) => {
+            e.stopPropagation();
+            useCloudWorker = !useCloudWorker;
+
+            if (useCloudWorker) {
+                useLocalModel = false;
+
+                if (v2vMode) {
+                    v2vMode = false;
+                    uploadedVideoUrl = null;
+                    showVideoIcon();
+                    textarea.disabled = false;
+                }
+
+                if (imageMode) {
+                    picker.reset();
+                    uploadedImageUrl = null;
+                    uploadedEndImageUrl = null;
+                    imageMode = false;
+                }
+            }
+
+            updateCloudToggleStyle();
+            videoPickerBtn.classList.toggle('hidden', useLocalModel || useCloudWorker);
+
+            const list = getCurrentModels();
+            if (!list.length) {
+                useCloudWorker = false;
+                updateCloudToggleStyle();
+                alert('Cloud Wan2GP models are unavailable in this desktop build.');
+                return;
+            }
+
+            selectedModel = list[0].id;
+            selectedModelName = list[0].name;
+            document.getElementById('v-model-btn-label').textContent = selectedModelName;
+            updateControlsForModel(selectedModel);
+            textarea.placeholder = t('video.placeholder');
+        };
+
+        cloudPairBtn.onclick = async (e) => {
+            e.stopPropagation();
+            const code = window.prompt('Enter the one-time Main Video Studio pairing code:');
+            if (!code || !code.trim()) return;
+
+            cloudPairBtn.disabled = true;
+            cloudPairBtn.textContent = 'Pairing…';
+            try {
+                await window.localAI.wan2gpCloud.pairStudio(code.trim());
+                cloudPairBtn.textContent = 'Cloud Paired ✓';
+                alert('Main Video Studio paired successfully.');
+            } catch (error) {
+                cloudPairBtn.textContent = 'Pair Cloud';
+                alert(error?.message || 'Cloud pairing failed.');
+            } finally {
+                cloudPairBtn.disabled = false;
+            }
+        };
+
+        controlsLeft.appendChild(cloudToggleBtn);
+        controlsLeft.appendChild(cloudPairBtn);
     }
 
     controlsLeft.appendChild(modelBtn);
@@ -1290,6 +1394,7 @@ export function VideoStudio() {
         }
 
         const isLocal = useLocalModel && isWan2gpModelId(selectedModel);
+        const isCloud = useCloudWorker && isWan2gpModelId(selectedModel);
 
         // Local Wan2GP generations don't go through Muapi — skip the auth gate,
         // but refuse models the engine reported as unavailable.
@@ -1298,6 +1403,17 @@ export function VideoStudio() {
             const status = localAvailability.get(selectedModel);
             if (status && !status.ready) {
                 showLocalError(status.unavailableReason);
+                return;
+            }
+        } else if (isCloud) {
+            try {
+                const cloudStatus = await window.localAI.wan2gpCloud.tokenStatus();
+                if (!cloudStatus.configured) {
+                    alert('Pair Main Video Studio first using the Pair Cloud button.');
+                    return;
+                }
+            } catch (error) {
+                alert(error?.message || 'Could not check cloud pairing status.');
                 return;
             }
         } else {
@@ -1314,7 +1430,7 @@ export function VideoStudio() {
 
         // Local generations stream phase/step progress into the panel and the button.
         let unsubscribeProgress = null;
-        if (isLocal) {
+        if (isLocal || isCloud) {
             setLocalProgress({ status: 'starting', progress: 0 });
             showLocalPanel('progress');
             unsubscribeProgress = localAI.onProgress((event) => {
@@ -1333,6 +1449,41 @@ export function VideoStudio() {
         };
 
         try {
+
+            // ─── Cloud Wan2GP worker path ──────────────────────────────────
+            if (isCloud) {
+                const res = await window.localAI.wan2gpCloud.generate({
+                    model: selectedModel,
+                    prompt,
+                    aspect_ratio: selectedAr,
+                });
+
+                console.log('[VideoStudio] Cloud Wan2GP response:', res);
+                hideLocalPanel();
+
+                if (res && res.url) {
+                    const genId = Date.now().toString();
+                    lastGenerationId = null;
+                    lastGenerationModel = null;
+                    addToHistory({
+                        id: genId,
+                        url: res.url,
+                        prompt,
+                        model: selectedModel,
+                        aspect_ratio: selectedAr,
+                        seed: res.seed,
+                        timestamp: new Date().toISOString(),
+                    });
+                    showVideoInCanvas(res.url, selectedModel);
+                } else {
+                    throw new Error('No video URL returned by the cloud worker.');
+                }
+
+                generateBtn.disabled = false;
+                generateBtn.innerHTML = t('common.generate');
+                return;
+            }
+
             // ─── Local Wan2GP path ───────────────────────────────────────────
             // Start frames were saved on disk by uploadFileToWan2gp(); the
             // provider passes that path to Wan2GP (or uploads it to a remote one).
@@ -1480,8 +1631,8 @@ export function VideoStudio() {
             // Restore hero so the page doesn't look broken after a failed generation
             hero.classList.remove('opacity-0', 'scale-95', '-translate-y-10', 'pointer-events-none');
             const cancelled = isLocal && /Generation cancelled/.test(e.message);
-            if (isLocal) {
-                // Local errors carry the Wan2GP log tail — show all of it, not a 60-char button label.
+            if (isLocal || isCloud) {
+                // Wan2GP errors carry useful provider details for the progress panel. — show all of it, not a 60-char button label.
                 if (cancelled) hideLocalPanel();
                 else showLocalError(e.message);
             }

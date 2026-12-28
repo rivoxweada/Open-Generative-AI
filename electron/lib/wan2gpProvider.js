@@ -25,6 +25,7 @@ const { Wan2gpWorker } = require('./wan2gpWorker');
 const CONFIG_DIR = path.join(app.getPath('userData'), 'local-ai');
 const CONFIG_FILE = path.join(CONFIG_DIR, 'wan2gp.json');
 const WORKER_TOKEN_FILE = path.join(CONFIG_DIR, 'wan2gp-worker-token.enc');
+const STUDIO_TOKEN_FILE = path.join(CONFIG_DIR, 'wan2gp-studio-token.enc');
 const wan2gpWorkerConfigFile = path.join(CONFIG_DIR, 'wan2gp-worker.json');
 const { normalizeBaseUrl } = require('./wan2gpWorker');
 function readWorkerConfig() {
@@ -52,6 +53,10 @@ function writeWorkerServerUrl(value) {
 const workerTokenStore = new (require('./wan2gpWorkerTokenStore').Wan2gpWorkerTokenStore)({
     safeStorage,
     filePath: WORKER_TOKEN_FILE,
+});
+const studioTokenStore = new (require('./wan2gpWorkerTokenStore').Wan2gpWorkerTokenStore)({
+    safeStorage,
+    filePath: STUDIO_TOKEN_FILE,
 });
 
 const worker = new Wan2gpWorker({
@@ -331,6 +336,151 @@ function register() {
     ipcMain.handle('wan2gp-worker:stop', () => worker.stop());
     ipcMain.handle('wan2gp-worker:status', () => worker.status());
 
+
+
+    // Main Video Studio uses a separate encrypted credential from the worker device.
+    ipcMain.handle('wan2gp-cloud:token-status', () => ({
+        configured: fs.existsSync(STUDIO_TOKEN_FILE),
+        encryptionAvailable: safeStorage.isEncryptionAvailable(),
+        storageBackend: safeStorage.getSelectedStorageBackend?.() || 'unknown',
+    }));
+
+    ipcMain.handle('wan2gp-cloud:pair-studio', async (_, pairingCode) => {
+        const code = typeof pairingCode === 'string' ? pairingCode.trim() : '';
+        if (!/^[a-f0-9]{64}$/i.test(code)) {
+            throw new Error('Enter a valid 10-minute Studio pairing code.');
+        }
+
+        const config = readWorkerConfig();
+        if (!config.serverUrl) throw new Error('Set the cloud server URL in Local Models settings first.');
+
+        const response = await fetch(`${config.serverUrl}/api/ai/wan2gp/client/pair`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ pairingCode: code }),
+        });
+        const data = await response.json().catch(() => null);
+
+        if (!response.ok) {
+            throw new Error(data?.error || `Studio pairing failed (HTTP ${response.status}).`);
+        }
+        if (typeof data?.token !== 'string' || data.token.length < 32 || data.token.length > 256) {
+            throw new Error('Cloud app returned an invalid Studio credential.');
+        }
+
+        studioTokenStore.save(data.token);
+        return { ok: true, configured: true };
+    });
+
+    ipcMain.handle('wan2gp-cloud:generate', async (_, params = {}) => {
+        const config = readWorkerConfig();
+        if (!config.serverUrl) throw new Error('Set the cloud server URL in Local Models settings first.');
+
+        const studioToken = studioTokenStore.load();
+        if (!studioToken) throw new Error('Pair Main Video Studio with the cloud service first.');
+
+        const cloudModels = {
+            'wan2gp:wan22-t2v': 'wan2gp-wan22-t2v',
+            'wan2gp:hunyuan-video': 'wan2gp-hunyuan-video-1-5-t2v',
+            'wan2gp:ltx-video': 'wan2gp-ltx2-distilled-t2v',
+        };
+        const cloudModel = cloudModels[params.model];
+        if (!cloudModel) throw new Error('This Wan2GP model is not enabled for cloud-worker generation.');
+        if (typeof params.prompt !== 'string' || !params.prompt.trim()) {
+            throw new Error('Enter a prompt before generating.');
+        }
+
+        const send = (data) => {
+            const win = getMainWindow();
+            if (win && !win.isDestroyed()) win.webContents.send('local-ai:progress', data);
+        };
+        send({ status: 'starting', progress: 0, message: 'Submitting cloud job…' });
+
+        const submit = await fetch(`${config.serverUrl}/api/ai/wan2gp`, {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                authorization: `Bearer ${studioToken}`,
+            },
+            body: JSON.stringify({
+                action: 'generate',
+                model: cloudModel,
+                prompt: params.prompt.trim(),
+                aspect_ratio: params.aspect_ratio || '16:9',
+                ...(Number.isFinite(params.seed) ? { seed: params.seed } : {}),
+                ...(Number.isFinite(params.steps) ? { steps: params.steps } : {}),
+                ...(Number.isFinite(params.video_length) ? { video_length: params.video_length } : {}),
+                ...(typeof params.negative_prompt === 'string' ? { negative_prompt: params.negative_prompt } : {}),
+            }),
+        });
+
+        const job = await submit.json().catch(() => null);
+        if (!submit.ok) throw new Error(job?.error || `Cloud job submission failed (HTTP ${submit.status}).`);
+        if (!job?.jobId || !job?.statusToken) throw new Error('Cloud app returned an incomplete job response.');
+
+        const statusUrl = `${config.serverUrl}/api/ai/wan2gp/jobs/${encodeURIComponent(job.jobId)}`;
+        const deadline = Date.now() + 30 * 60 * 1000;
+        let previousStatus = '';
+
+        while (Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 3000));
+
+            const response = await fetch(statusUrl, {
+                headers: { authorization: `Bearer ${job.statusToken}` },
+            });
+            const status = await response.json().catch(() => null);
+            if (!response.ok) {
+                throw new Error(status?.error || `Cloud status check failed (HTTP ${response.status}).`);
+            }
+
+            if (status?.status !== previousStatus) {
+                previousStatus = status?.status || '';
+                send({
+                    status: status?.status === 'completed' ? 'saving' : 'generating',
+                    progress: status?.status === 'completed' ? 0.95 : 0.1,
+                    message: `Cloud worker: ${status?.status || 'processing'}`,
+                });
+            }
+
+            if (status?.status === 'failed' || status?.status === 'cancelled') {
+                throw new Error(status.error || `Cloud generation ${status.status}.`);
+            }
+
+            if (status?.status === 'completed') {
+                if (!status.resultUrl) throw new Error('Cloud job completed without a result URL.');
+
+                const resultUrl = new URL(status.resultUrl, config.serverUrl);
+                if (resultUrl.origin !== new URL(config.serverUrl).origin) {
+                    throw new Error('Cloud result URL did not match the configured server.');
+                }
+
+                const resultResponse = await fetch(resultUrl, {
+                    headers: { authorization: `Bearer ${job.statusToken}` },
+                });
+                if (!resultResponse.ok) {
+                    throw new Error(`Cloud video download failed (HTTP ${resultResponse.status}).`);
+                }
+
+                const contentType = resultResponse.headers.get('content-type') || '';
+                if (!contentType.toLowerCase().startsWith('video/')) {
+                    throw new Error(`Cloud result is not a video (${contentType || 'unknown content type'}).`);
+                }
+
+                const bytes = Buffer.from(await resultResponse.arrayBuffer());
+                if (!bytes.length) throw new Error('Cloud video result was empty.');
+
+                const runDir = path.join(RUNS_DIR, `cloud-${Date.now()}`);
+                fs.mkdirSync(runDir, { recursive: true });
+                const mediaPath = path.join(runDir, 'wan2gp-cloud-result.mp4');
+                fs.writeFileSync(mediaPath, bytes);
+
+                send({ status: 'done', progress: 1 });
+                return mediaResult(mediaPath, params.seed);
+            }
+        }
+
+        throw new Error('Cloud generation timed out after 30 minutes.');
+    });
 
     ipcMain.handle('wan2gp:get-config', () => {
         const cfg = readConfig();

@@ -30,6 +30,13 @@ contextBridge.exposeInMainWorld('localAI', {
         uploadFile: (payload) => ipcRenderer.invoke('wan2gp:upload-file', payload),
     },
 
+    // ── Main Video Studio cloud-worker connection ───────────────────────
+    wan2gpCloud: {
+        tokenStatus: () => ipcRenderer.invoke('wan2gp-cloud:token-status'),
+        pairStudio: (code) => ipcRenderer.invoke('wan2gp-cloud:pair-studio', code),
+        generate: (params) => ipcRenderer.invoke('wan2gp-cloud:generate', params),
+    },
+
     // ── Private cloud-worker credential management ───────────────────────
     wan2gpWorker: {
         getConfig: () => ipcRenderer.invoke('wan2gp-worker:config'),
