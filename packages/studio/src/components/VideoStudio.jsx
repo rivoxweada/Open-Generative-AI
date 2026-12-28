@@ -782,6 +782,7 @@ export default function VideoStudio({
   onFilesHandled,
   locale = "en",
 }) {
+  const copy = useMemo(() => resolveCopy(en, zh, locale), [locale]);
 
   // ── Wan2GP Studio pairing ──
   const [studioPairingCode, setStudioPairingCode] = useState("");
